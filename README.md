@@ -15,14 +15,28 @@ Mở [localhost:8000](http://localhost:8000). Python chỉ phục vụ file tĩn
 ## Chức năng
 
 - Hero, overview, timeline 4 ngày, gallery, food guide, route Google Maps, outfit và checklist cá nhân.
+- Đồng hồ đếm ngược và tiến độ chuyến đi tính theo đồng hồ thiết bị, với các mốc cố định theo giờ Việt Nam.
+- Thời tiết Đà Lạt theo ngày và theo giờ, đồng bộ với bộ lọc ngày trong lịch trình.
 - Tabs ngày, lọc optional/backup, tìm kiếm và lọc catalog, chi tiết địa điểm.
 - Bật **Chỉnh sửa** để thêm/sửa/xóa hoạt động, đổi nhà hàng, đổi ngày và di chuyển lên/xuống.
 - Thêm/sửa địa điểm hoặc quán; **+ Vào lịch** có thể dùng cùng địa điểm cho nhiều ngày. Tên/địa chỉ catalog dùng chung.
 - Form hoạt động có thể tạo nhanh địa điểm. Địa điểm được lưu trước; nếu lưu hoạt động thất bại, địa điểm vẫn còn trong catalog để chọn lại.
 - Ghi chú chung, outfit, thông tin xe có thể sửa. Checklist và hoàn thành hoạt động chỉ lưu riêng từng trình duyệt.
 - Xuất/nhập JSON với schema validation, khôi phục local về seed có xác nhận.
-- Local Mode mặc định: dữ liệu riêng từng trình duyệt, không đồng bộ qua link chia sẻ.
-- Cloud Mode khi tự cấu hình Firebase: realtime, revision conflict, xác nhận lưu từ máy chủ, seed cloud trống và backup/restore.
+- Local Mode lưu dữ liệu trên trình duyệt khi đặt `enabled: false`. Link chia sẻ không mang theo dữ liệu local.
+- Cloud Mode đồng bộ qua Firestore, kiểm tra xung đột theo revision và xác nhận lưu từ máy chủ. Hỗ trợ seed khi cloud trống và sao lưu/khôi phục JSON.
+
+## Thời tiết Đà Lạt
+
+Khung thời tiết nằm dưới bộ lọc ngày. Trên mobile, bốn thẻ xếp hai cột. Mở **Xem theo giờ** để thẻ dùng hết chiều rộng khung và vuốt ngang qua các mốc. Ngày 2 và 3 có lối tắt **05:00 · Săn mây** khi mốc đó còn trong dải dự báo.
+
+- **Trước 12:30 ngày 12/12/2026:** Hiện dự báo cho từng ngày trong lịch. Các ngày ngoài phạm vi API hiện **Chưa đến hạn dự báo**. Dự báo xa được đánh dấu để dễ nhận biết.
+- **Từ 12:30 ngày 12/12 đến trước 14:30 ngày 15/12:** Ngày hiện tại có điều kiện thời tiết theo mô hình và dự báo các giờ còn lại. Mẫu từ 15 phút trở lên hiện **Lần gần nhất**. Các ngày tiếp theo vẫn có dự báo. Ngày đã qua được ẩn. Tất cả mốc dùng giờ Việt Nam (UTC+7).
+- **Từ 14:30 ngày 15/12:** Khung ẩn và dừng gửi yêu cầu dự báo mới.
+
+Website lấy dữ liệu trực tiếp từ [Open-Meteo](https://open-meteo.com/en/docs) cho khu vực trung tâm Đà Lạt. Dự báo ở cấp khu vực, nên điều kiện tại các điểm săn mây có thể khác. Khung có liên kết tới [cảnh báo khí tượng thủy văn](https://nchmf.gov.vn/).
+
+Dữ liệu thời tiết được lưu riêng trong trình duyệt. Khung làm mới sau 60 phút trước chuyến đi, sau 15 phút trong chuyến đi và khi qua nửa đêm. Khi mất mạng hoặc API lỗi, khung dùng bản đã lưu nếu có và hiển thị giờ cập nhật. Thời tiết hoạt động độc lập với Firebase.
 
 ## Cấu trúc
 
@@ -30,10 +44,11 @@ Mở [localhost:8000](http://localhost:8000). Python chỉ phục vụ file tĩn
 index.html                     Semantic layout
 css/styles.css                 Theme, responsive, reduced motion
 js/app.js                      Render, forms, filters, interactions
+js/weather.js                  Open-Meteo, cache và hiển thị dự báo
 js/data/seed.js                Lịch, catalog, ghi chú ban đầu
 js/data/schema.js              Kiểm tra record và backup JSON
 js/data/images.js              Ảnh có nguồn và giấy phép
-js/firebase-config.js          Firebase Web Config template (disabled mặc định)
+js/firebase-config.js          Firebase Web Config và chọn Cloud/Local Mode
 js/storage/local.js            localStorage, revision, cross-tab updates
 js/storage/firestore.js        Transactions và realtime listeners
 js/storage/repository.js       Chọn adapter, không tự fallback từ cloud sang local
@@ -47,13 +62,13 @@ FIREBASE_SETUP.md               Setup, backup/restore, read-only
 
 ## Firebase Spark
 
-Làm theo [FIREBASE_SETUP.md](FIREBASE_SETUP.md). Dùng project riêng, Firestore Standard, Spark. Không cần Authentication, Functions, Storage hoặc service account. Mặc định `enabled: false`; code không tuyên bố cloud đang hoạt động khi chưa cấu hình.
+Làm theo [FIREBASE_SETUP.md](FIREBASE_SETUP.md). Dùng project riêng, Firestore Standard, Spark. Không cần Authentication, Functions, Storage hoặc service account. Cấu hình hiện tại chọn Cloud Mode. Khi cần chạy riêng với dữ liệu trình duyệt, đặt `enabled: false` trong bản cấu hình local.
 
 Public write cho phép cả người ngoài sửa dữ liệu nếu biết endpoint. Rules giới hạn path và dữ liệu, không kiểm soát thành viên nhóm hay ngăn hoàn toàn spam/quota. Không lưu thông tin nhạy cảm.
 
 ## GitHub Pages
 
-1. Sau khi tự review, đưa mã lên nhánh đang được Pages sử dụng. Agent không commit/push.
+1. Đưa bản phát hành lên nhánh Pages đang sử dụng. Đưa `index.html`, CSS, `js/weather.js` và các ES Modules đã đổi version vào cùng commit.
 2. **Settings → Pages → Deploy from a branch** → nhánh chứa mã → **/ (root)** → **Save**.
 3. Chờ deployment hoàn tất. Mở [nad27298.github.io/da-lat-trip](https://nad27298.github.io/da-lat-trip/).
 
@@ -83,7 +98,7 @@ Lịch là bản nháp từ brief. Chưa xác minh giờ mở cửa, giá, thờ
 
 ## Kiểm tra kỹ thuật
 
-Không cần cài dependency. Với Node 22+ có thể chạy:
+Không cần cài dependency. Script kiểm tra local cần Node hỗ trợ ES Modules và Web Locks (`navigator.locks`):
 
 ```sh
 node tests/verify.mjs
@@ -91,11 +106,15 @@ node tests/verify.mjs
 
 Kiểm tra seed/schema, local CRUD, conflict, refresh, JSON roundtrip, lỗi quota và đường dẫn tương đối. Không thay thế kiểm thử trình duyệt hoặc Firestore thực.
 
-Kết quả và giới hạn kiểm thử thực tế: [VERIFICATION.md](VERIFICATION.md).
+Khung thời tiết đã được kiểm tra trên Chrome localhost với Open-Meteo thật: đủ dữ liệu ngày và 24 mốc giờ cho 12–15/12/2026 tại thời điểm kiểm tra. Các lượt kiểm tra viewport 320, 375 và 390 px xác nhận nhãn hiển thị đầy đủ và dải giờ vuốt ngang mà không làm tràn trang. Đồng hồ và dự báo giả lập xác nhận luồng làm mới qua nửa đêm, nhãn theo tuổi mẫu, giữ focus khi cập nhật và chuyển focus về **Xem theo giờ** khi mốc 05:00 hết hạn.
+
+Nhật ký kiểm thử các đợt trước: [VERIFICATION.md](VERIFICATION.md).
 
 ## Cache busting khi cập nhật GitHub Pages
 
 CSS, JavaScript entry point và toàn bộ import module nội bộ (kể cả dynamic import Firestore) dùng cùng query `?v=<version>`. Query của entry point không tự truyền xuống các ES Modules, nên import nội bộ cũng cần version. Firebase SDK CDN đã có phiên bản cố định trong URL và được giữ nguyên.
+
+Version hiện tại: `20261203-9`.
 
 Mỗi lần phát hành thay đổi CSS/JS hoặc Firebase config, chạy từ thư mục project:
 
