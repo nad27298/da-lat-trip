@@ -1,7 +1,7 @@
-import { seed } from './data/seed.js?v=20261203-2';
-import { images } from './data/images.js?v=20261203-2';
-import { createRepository } from './storage/repository.js?v=20261203-2';
-import { validateBackup, validateRecord } from './data/schema.js?v=20261203-2';
+import { seed } from './data/seed.js?v=20261203-4';
+import { images } from './data/images.js?v=20261203-4';
+import { createRepository } from './storage/repository.js?v=20261203-4';
+import { validateBackup, validateRecord } from './data/schema.js?v=20261203-4';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -425,6 +425,7 @@ function editForm(collection, id = null, preset = {}, afterId = null) {
   if (!editing || repo?.readOnly) {
     return;
   }
+  const formGeneration = repo.generation;
   const original = id ? data[collection].find((record) => record.id === id) : null;
   if (id && !original) {
     toast('Mục này đã được xóa. Hãy tải lại danh sách.', true);
@@ -528,7 +529,7 @@ function editForm(collection, id = null, preset = {}, afterId = null) {
         const place = { ...inlinePlace, name: values.newPlaceName.trim(), address: values.newPlaceAddress.trim() };
         const existing = data.places.find((entry) => entry.id === place.id);
         if (!existing) {
-          await repo.save('places', place, 0);
+          await repo.save('places', place, 0, null, formGeneration);
         } else if (existing.name !== place.name || existing.address !== place.address) {
           throw new Error('Địa điểm tạo trước đó đã thay đổi. Chọn lại từ danh sách để tránh ghi đè.');
         }
@@ -544,7 +545,7 @@ function editForm(collection, id = null, preset = {}, afterId = null) {
         toast('Đã tạo địa điểm. Đang lưu hoạt động…');
       }
       const position = collection === 'activities' && (!original || next.dayId !== record.dayId) ? values.position || 'end' : null;
-      await repo.save(collection, next, original ? original.revision : 0, position);
+      await repo.save(collection, next, original ? original.revision : 0, position, formGeneration);
       busy = false;
       dialog.close();
       toast(repo.mode === 'cloud' ? 'Đã lưu lên cloud.' : 'Đã lưu trên trình duyệt này.');

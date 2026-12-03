@@ -74,6 +74,8 @@ Lịch là bản nháp từ brief. Chưa xác minh giờ mở cửa, giá, thờ
 - localStorage phụ thuộc quyền và dung lượng trình duyệt. Sao lưu JSON trước khi xóa dữ liệu trình duyệt.
 - Cloud cần Web Config và rules do chủ project tự triển khai. Không có private credential trong frontend.
 - Khi xung đột, form giữ nội dung nhưng không ghi đè: đóng/mở lại để xem revision mới rồi áp dụng chỉnh sửa.
+- Local Mode dùng Web Locks để tuần tự hóa thao tác ghi giữa các tab cùng origin. Cần trình duyệt hỗ trợ Web Locks qua HTTPS hoặc localhost; nếu không hỗ trợ, thao tác lưu sẽ bị chặn để tránh ghi đè. Các tab cần tải lại phiên bản mới để cùng sử dụng khóa.
+- Import/reset Local Mode đổi dấu phiên bản dữ liệu và chặn lưu từ các form đã mở trước đó, kể cả khi ID/revision trùng nhau. Dấu phiên bản chỉ nằm trong bộ nhớ local; định dạng JSON xuất/nhập giữ nguyên.
 - Khi offline, cloud không nhận lưu mới; form giữ nội dung để thử lại. Không có hàng đợi offline tự động.
 - Import cloud thay thế toàn bộ dữ liệu và yêu cầu hai bước xác nhận. Giới hạn 400 tổng document cũ+mới cho một restore nguyên tử; thích hợp chuyến đi nhỏ.
 - Seed cloud chỉ dùng bản seed trong source khi cloud trống; localStorage không tự tải lên cloud.

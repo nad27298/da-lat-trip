@@ -1,5 +1,5 @@
-import { seed } from "../data/seed.js?v=20261203-2";
-import { validateBackup, validateRecord } from "../data/schema.js?v=20261203-2";
+import { seed } from "../data/seed.js?v=20261203-4";
+import { validateBackup, validateRecord } from "../data/schema.js?v=20261203-4";
 
 export const collections = ["activities", "places", "restaurants", "notes"];
 const KEY = "dalat-trip-data-v1";
@@ -44,12 +44,20 @@ export function activityPlacement(activities, record, position) {
 }
 
 export function localAdapter(onChange, onStatus) {
+  const readState = (value) => {
+    const parsed = JSON.parse(value);
+    const backup = parsed.generation && parsed.backup ? parsed.backup : parsed;
+    return { generation: backup === parsed ? "legacy" : parsed.generation, backup: validateBackup(backup) };
+  };
   const stored = localStorage.getItem(KEY);
-  let data = stored ? validateBackup(JSON.parse(stored)) : seedBackup();
-  const persist = (next) => {
+  const initial = stored ? readState(stored) : { generation: "legacy", backup: seedBackup() };
+  let data = initial.backup;
+  let generation = initial.generation;
+  const persist = (next, nextGeneration) => {
     validateBackup(next);
-    localStorage.setItem(KEY, JSON.stringify(next));
+    localStorage.setItem(KEY, JSON.stringify({ generation: nextGeneration, backup: next }));
     data = next;
+    generation = nextGeneration;
     onChange(clone(data));
   };
   const guard = (name) => {
@@ -57,13 +65,29 @@ export function localAdapter(onChange, onStatus) {
       throw new Error("Loại dữ liệu không hợp lệ.");
     }
   };
-  const mutate = async (operation) => {
+  const mutate = async (operation, expectedGeneration = generation, replace = false) => {
     onStatus({ state: "saving", message: "Đang lưu trên thiết bị…" });
     try {
-      // Read again to catch changes saved by another tab.
-      const latest = localStorage.getItem(KEY);
-      data = latest ? validateBackup(JSON.parse(latest)) : data;
-      persist(operation(clone(data)));
+      if (!navigator.locks?.request) {
+        throw new Error("Trình duyệt chưa hỗ trợ khóa ghi an toàn giữa các tab. Hãy dùng trình duyệt mới qua HTTPS hoặc localhost để lưu Local Mode.");
+      }
+      await navigator.locks.request(KEY, { mode: "exclusive" }, () => {
+        // Read and write under the same cross-tab lock, including revision checks.
+        const latest = localStorage.getItem(KEY);
+        if (latest) {
+          const current = readState(latest);
+          const replaced = generation !== current.generation;
+          data = current.backup;
+          generation = current.generation;
+          if (replaced) {
+            onChange(clone(data));
+          }
+        }
+        if (generation !== expectedGeneration) {
+          throw new Error("Dữ liệu local đã được import/reset. Nội dung form vẫn được giữ; hãy đóng và mở lại form trước khi lưu.");
+        }
+        persist(operation(clone(data)), replace ? crypto.randomUUID() : generation);
+      });
       onStatus({ state: "saved", message: "Đã lưu trên thiết bị này" });
     } catch (error) {
       onStatus({ state: "error", message: error.message });
@@ -75,7 +99,10 @@ export function localAdapter(onChange, onStatus) {
     get data() {
       return clone(data);
     },
-    async save(name, record, expectedRevision = 0, position = null) {
+    get generation() {
+      return generation;
+    },
+    async save(name, record, expectedRevision = 0, position = null, expectedGeneration = generation) {
       guard(name);
       return mutate((next) => {
         const index = next[name].findIndex((item) => item.id === record.id);
@@ -98,7 +125,7 @@ export function localAdapter(onChange, onStatus) {
           next[name][index] = saved;
         }
         return next;
-      });
+      }, expectedGeneration);
     },
     async reorderActivities(dayId, ordered) {
       return mutate((next) => {
@@ -136,10 +163,10 @@ export function localAdapter(onChange, onStatus) {
     },
     async importData(backup) {
       const valid = validateBackup(clone(backup));
-      return mutate(() => valid);
+      return mutate(() => valid, generation, true);
     },
     async resetLocal() {
-      return mutate(() => seedBackup());
+      return mutate(() => seedBackup(), generation, true);
     },
     async seedCloud() {
       throw new Error("Firebase chưa được cấu hình. Hiện đang dùng Local Mode.");
@@ -148,7 +175,14 @@ export function localAdapter(onChange, onStatus) {
   window.addEventListener("storage", (event) => {
     if (event.key === KEY && event.newValue) {
       try {
-        data = validateBackup(JSON.parse(event.newValue));
+        // A queued event may describe an older write than the current stored value.
+        const latest = localStorage.getItem(KEY);
+        if (!latest) {
+          return;
+        }
+        const current = readState(latest);
+        data = current.backup;
+        generation = current.generation;
         onChange(clone(data));
       } catch (error) {
         onStatus({ state: "error", message: "Dữ liệu từ tab khác không hợp lệ: " + error.message });
