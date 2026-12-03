@@ -124,3 +124,13 @@ node scripts/export-seed.mjs data/trip-plan.json
 ```
 
 Lệnh chỉ xuất JSON và kiểm tra schema; không ghi cloud. Dùng **Chỉnh sửa → Nhập JSON**, đọc cảnh báo và gõ `RESTORE` để thay dữ liệu cloud. Cần xuất bản sao hiện tại trước. Metadata ngày/theme/route và ảnh overview vẫn lấy từ seed trong source, nên thay metadata cần deploy code cùng bản data. Import JSON chỉ cập nhật activities/places/restaurants/notes.
+
+## Thao tác lịch trình
+
+- Trong Chỉnh sửa, dùng nút thêm ở đầu/cuối mỗi ngày để chọn sẵn đúng ngày. “Thêm bên dưới” chọn sẵn cả ngày và vị trí sau hoạt động đó. Form vẫn cho đổi ngày/vị trí trước khi lưu.
+- Nút nổi lấy ngày đang xem trong timeline; nếu chưa có ngữ cảnh, form yêu cầu chọn ngày, không mặc định Ngày 1. Tabs ngày được giữ dưới header khi cuộn.
+- Thứ tự là thứ tự thủ công. Đổi giờ không tự sắp xếp lại; dùng Lên/Xuống hoặc vị trí chèn. Sắp xếp lưu nguyên tử, kiểm tra revision và báo conflict nếu lịch đã thay đổi.
+- Ghi chú/phương án khác có thể mở rộng; ghi chú di chuyển/khách sạn vẫn hiển thị để không bỏ sót lịch sân bay. Checkbox hoàn thành chỉ lưu trên trình duyệt.
+- Đóng form có thay đổi chưa lưu sẽ hỏi xác nhận. Khi lưu lỗi/conflict, form giữ nội dung và có bản nháp để sao chép; không tự ghi đè phiên bản mới.
+- Sửa catalog giữ các ảnh phụ. Link Maps Search do seed tự tạo được cập nhật khi đổi tên/địa chỉ; link nhập riêng được giữ. Tiêu đề hoạt động tự đặt vẫn có thể chỉnh độc lập với tên địa điểm đang gắn.
+- Overview lấy số hoạt động/địa điểm từ lịch hiện tại. Map giữ các lần quay lại một điểm, theo bộ lọc tùy chọn và chia các route dài thành chặng nối tiếp.

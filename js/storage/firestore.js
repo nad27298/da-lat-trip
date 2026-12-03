@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getFirestore, collection, doc, onSnapshot, runTransaction, getDocsFromServer, getDocFromServer } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import { collections, clone, seedBackup } from "./local.js?v=20261119-2";
-import { validateBackup, validateRecord } from "../data/schema.js?v=20261119-2";
+import { collections, clone, seedBackup, activityPlacement } from "./local.js?v=20261203-2";
+import { validateBackup, validateRecord } from "../data/schema.js?v=20261203-2";
 
 export async function firestoreAdapter(settings, onChange, onStatus) {
   if (!settings.config.projectId || !settings.config.apiKey || !settings.config.appId) {
@@ -117,17 +117,63 @@ export async function firestoreAdapter(settings, onChange, onStatus) {
     get data() {
       return clone(data);
     },
-    async save(name, record, expectedRevision = 0) {
+    async save(name, record, expectedRevision = 0, position = null) {
       validateRecord(name, { ...record, revision: expectedRevision + 1 });
       const ref = reference(name, record.id);
-      return mutate(() => runTransaction(db, async (transaction) => {
-        const [current, state] = await Promise.all([transaction.get(ref), transaction.get(meta)]);
-        if ((current.data()?.revision || 0) !== expectedRevision) {
+      return mutate(async () => {
+        const placing = name === "activities" && position !== null;
+        // The global revision makes this server query safe to use inside the transaction.
+        const before = placing ? await getDocFromServer(meta) : null;
+        const snapshot = placing ? await getDocsFromServer(collection(db, base + "/activities")) : null;
+        await runTransaction(db, async (transaction) => {
+          const [current, state] = await Promise.all([transaction.get(ref), transaction.get(meta)]);
+          if ((current.data()?.revision || 0) !== expectedRevision
+            || (placing && (state.data()?.revision || 0) !== (before.data()?.revision || 0))) {
+            throw conflict();
+          }
+          const saved = { ...clone(record), revision: expectedRevision + 1 };
+          if (placing) {
+            const placement = activityPlacement(snapshot.docs.map((item) => item.data()), saved, position);
+            saved.order = placement.order;
+            placement.updates.forEach((activity) => {
+              transaction.set(reference("activities", activity.id), activity);
+            });
+          }
+          validateRecord(name, saved);
+          transaction.set(ref, saved);
+          bump(transaction, state);
+        });
+      });
+    },
+    async reorderActivities(dayId, ordered) {
+      return mutate(async () => {
+        const before = await getDocFromServer(meta);
+        const snapshot = await getDocsFromServer(collection(db, base + "/activities"));
+        const current = snapshot.docs.map((item) => item.data()).filter((item) => item.dayId === dayId);
+        if (current.length !== ordered.length || new Set(ordered.map((item) => item.id)).size !== ordered.length
+          || ordered.some((expected) => !current.some((item) => item.id === expected.id && item.revision === expected.revision))) {
           throw conflict();
         }
-        transaction.set(ref, { ...clone(record), revision: expectedRevision + 1 });
-        bump(transaction, state);
-      }));
+        await runTransaction(db, async (transaction) => {
+          const state = await transaction.get(meta);
+          const documents = await Promise.all(ordered.map((item) => transaction.get(reference("activities", item.id))));
+          if ((state.data()?.revision || 0) !== (before.data()?.revision || 0)) {
+            throw conflict();
+          }
+          documents.forEach((document, index) => {
+            const activity = document.data();
+            if (!activity || activity.dayId !== dayId || activity.revision !== ordered[index].revision) {
+              throw conflict();
+            }
+            if (activity.order !== (index + 1) * 100) {
+              const updated = { ...activity, order: (index + 1) * 100, revision: activity.revision + 1 };
+              validateRecord("activities", updated);
+              transaction.set(document.ref, updated);
+            }
+          });
+          bump(transaction, state);
+        });
+      });
     },
     async remove(name, id, expectedRevision) {
       const ref = reference(name, id);

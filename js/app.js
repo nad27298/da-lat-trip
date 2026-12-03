@@ -1,12 +1,12 @@
-import { seed } from './data/seed.js?v=20261119-2';
-import { images } from './data/images.js?v=20261119-2';
-import { createRepository } from './storage/repository.js?v=20261119-2';
-import { validateBackup } from './data/schema.js?v=20261119-2';
+import { seed } from './data/seed.js?v=20261203-2';
+import { images } from './data/images.js?v=20261203-2';
+import { createRepository } from './storage/repository.js?v=20261203-2';
+import { validateBackup, validateRecord } from './data/schema.js?v=20261203-2';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const escape = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const types = { main: 'Lịch chính', optional: 'Optional', food: 'Ăn uống', coffee: 'Cà phê', transport: 'Di chuyển', hotel: 'Khách sạn', backup: 'Dự phòng' };
+const types = { main: 'Lịch chính', optional: 'Tùy chọn', food: 'Ăn uống', coffee: 'Cà phê', transport: 'Di chuyển', hotel: 'Khách sạn', backup: 'Dự phòng' };
 const categories = { nature: 'Thiên nhiên', coffee: 'Cà phê', architecture: 'Kiến trúc', city: 'Thành phố', 'check-in': 'Check-in', food: 'Ăn uống', optional: 'Ghé thêm', hotel: 'Lưu trú' };
 let data = { activities: [], places: [], restaurants: [], notes: [] };
 let repo;
@@ -15,6 +15,10 @@ let editing = false;
 let busy = false;
 let toastTimer;
 let returnFocus;
+let returnFocusKey;
+let formSnapshot = '';
+let rendered = false;
+let quickAddFrame;
 let personal = {};
 try {
   personal = JSON.parse(localStorage.getItem('dalat-personal-v1') || '{}');
@@ -122,6 +126,52 @@ function sortedActivities(dayId) {
   return data.activities.filter((activity) => activity.dayId === dayId).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
+function dayPlaces(dayId, includeOptional = false) {
+  return sortedActivities(dayId)
+    .filter((activity) => includeOptional || !['optional', 'backup'].includes(activity.type))
+    .map((activity) => placeById(activity.placeId))
+    .filter(Boolean)
+    .filter((place, index, places) => index === 0 || place.id !== places[index - 1].id);
+}
+
+function daySummary(dayId) {
+  const places = dayPlaces(dayId);
+  return places.length ? places.map((place) => place.name).join(' → ') : 'Chưa có địa điểm trong lịch chính';
+}
+
+function currentDay() {
+  if (dayFilter !== 'all') {
+    return dayFilter;
+  }
+  const top = $('.site-header').getBoundingClientRect().height + $('.planner-toolbar').offsetHeight;
+  return $$('.timeline-day').find((section) => {
+    const rect = section.getBoundingClientRect();
+    return rect.bottom > top && rect.top < window.innerHeight;
+  })?.dataset.dayId || '';
+}
+
+function updateQuickAdd() {
+  const button = $('.quick-add [data-action="add-activity"]');
+  const dayId = currentDay();
+  const day = seed.days.find((entry) => entry.id === dayId);
+  button.dataset.dayId = dayId;
+  button.textContent = day ? `+ Hoạt động · Ngày ${day.number}` : '+ Hoạt động';
+}
+
+function focusKey(element) {
+  if (!element || element === document.body || element.closest('dialog')) {
+    return '';
+  }
+  if (element.id) {
+    return `#${CSS.escape(element.id)}`;
+  }
+  const attributes = Object.entries(element.dataset).map(([key, value]) => {
+    const name = key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+    return `[data-${name}="${CSS.escape(value)}"]`;
+  }).join('');
+  return attributes ? element.tagName.toLowerCase() + attributes : '';
+}
+
 function priorityBadge(priority) {
   return ['group', 'high', 'must', 'Ưu tiên nhóm'].includes(priority) ? '<span class="badge priority">✧ Ưu tiên nhóm</span>' : '';
 }
@@ -132,9 +182,9 @@ function statusLabel(status) {
 
 function renderDays() {
   const dayImages = seed.days.map((day) => imageFor(placeById(day.imagePlaceId)));
-  $('#day-cards').innerHTML = seed.days.map((day, index) => `<article class="day-card"><a href="#itinerary" data-day="${day.id}" aria-label="Xem lịch ngày ${index + 1}"><div class="day-photo">${photo({ name: day.title }, '', dayImages[index])}<span class="day-number">0${index + 1}</span></div><span class="eyebrow">${escape(day.date)} / DAY ${index + 1}</span><h3>${escape(day.title)}</h3><p>${escape(day.route)}</p><span class="text-button">Khám phá ngày ${index + 1} ↗</span></a></article>`).join('');
-  $('#day-tabs').innerHTML = [{ id: 'all', label: 'All' }, ...seed.days.map((day, index) => ({ id: day.id, label: `Day ${index + 1}` }))].map((day) => `<button class="day-tab" data-tab="${day.id}" aria-pressed="${dayFilter === day.id}">${day.label}</button>`).join('');
-  $('#map-day').innerHTML = seed.days.map((day, index) => `<option value="${day.id}">Day ${index + 1} · ${escape(day.date)}</option>`).join('');
+  $('#day-cards').innerHTML = seed.days.map((day, index) => `<article class="day-card"><a href="#itinerary" data-day="${day.id}" aria-label="Xem lịch ngày ${index + 1}"><div class="day-photo">${photo({ name: day.title }, '', dayImages[index])}<span class="day-number">0${index + 1}</span></div><span class="eyebrow">${escape(day.date)} / DAY ${index + 1}</span><h3>${escape(day.title)}</h3><p>${sortedActivities(day.id).length} hoạt động · ${escape(daySummary(day.id))}</p><span class="text-button">Khám phá ngày ${index + 1} ↗</span></a></article>`).join('');
+  $('#day-tabs').innerHTML = [{ id: 'all', label: 'Tất cả' }, ...seed.days.map((day, index) => ({ id: day.id, label: `Ngày ${index + 1}` }))].map((day) => `<button class="day-tab" data-tab="${day.id}" aria-pressed="${dayFilter === day.id}">${day.label}</button>`).join('');
+  $('#map-day').innerHTML = seed.days.map((day, index) => `<option value="${day.id}">Ngày ${index + 1} · ${escape(day.date)}</option>`).join('');
   const colors = [['#393d37', '#b0a497', '#e6ddd0'], ['#faf7ec', '#d3bfa3', '#bf9c87'], ['#d6c7ae', '#315e4c', '#743b46'], ['#a87c58', '#f2e4cd', '#656d5c']];
   $('#outfits').innerHTML = seed.days.map((day, index) => {
     const note = data.notes.find((entry) => entry.id === `outfit-${index + 1}`);
@@ -143,19 +193,25 @@ function renderDays() {
 }
 
 function renderTimeline() {
+  const openNotes = new Set($$('#timeline details[open]').map((details) => details.dataset.notesId));
   $$('.day-tab').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.tab === dayFilter)));
   const days = seed.days.filter((day) => dayFilter === 'all' || day.id === dayFilter);
   $('#timeline').innerHTML = days.map((day) => {
     const all = sortedActivities(day.id);
     const activities = all.filter((activity) => $('#optional').checked || !['optional', 'backup'].includes(activity.type));
-    return `<section class="timeline-day"><div class="timeline-day-heading"><span class="day-index">0${seed.days.indexOf(day) + 1}</span><div><h3>${escape(day.title)}</h3><p>${escape(day.date)} · ${escape(day.route)}</p></div></div><div class="timeline">${activities.map((activity) => {
+    return `<section class="timeline-day" data-day-id="${day.id}"><div class="timeline-day-heading"><span class="day-index">0${day.number}</span><div><h3>${escape(day.title)}</h3><p>${escape(day.date)} · ${all.length} hoạt động</p></div><button class="button button-outline edit-only" data-add-day="${day.id}">+ Thêm vào Ngày ${day.number}</button></div><div class="timeline">${activities.map((activity, visibleIndex) => {
       const place = placeById(activity.placeId);
-      const index = all.findIndex((entry) => entry.id === activity.id);
       const optional = ['optional', 'backup'].includes(activity.type);
-      return `<article class="activity${personal[activity.id] ? ' completed' : ''}"><div class="activity-time">${escape(activity.start)}${activity.end ? `<br>– ${escape(activity.end)}` : ''}</div>${photo(place || { name: activity.title }, 'activity-photo')}<div class="activity-main"><div class="badges"><span class="badge${optional ? ' optional' : ''}">${escape(types[activity.type] || activity.type)}</span>${priorityBadge(activity.priority)}</div><h4>${escape(activity.title)}</h4>${place ? `<p><strong>${escape(place.name)}</strong></p>` : ''}<p>${escape(activity.description)}</p>${activity.notes ? `<p class="activity-notes">${escape(activity.notes)}</p>` : ''}${activity.alternative ? `<p class="activity-notes">Phương án khác: ${escape(activity.alternative)}</p>` : ''}${place ? `<a href="${escape(mapsUrl(place))}" target="_blank" rel="noopener noreferrer">Mở Google Maps ↗</a>` : ''}</div><label class="completion"><input type="checkbox" data-complete="${activity.id}" ${personal[activity.id] ? 'checked' : ''} aria-label="Đánh dấu hoàn thành: ${escape(activity.title)}"></label><div class="activity-actions edit-only"><button data-edit="activities" data-id="${activity.id}">Sửa / đổi quán</button><button data-move="${activity.id}" data-direction="-1" ${index === 0 ? 'disabled' : ''} aria-label="Đưa ${escape(activity.title)} lên">↑ Lên</button><button data-move="${activity.id}" data-direction="1" ${index === all.length - 1 ? 'disabled' : ''}>↓ Xuống</button><button data-delete="activities" data-id="${activity.id}">Xóa</button></div></article>`;
-    }).join('') || '<p class="empty-state">Chưa có hoạt động phù hợp. Bật chỉnh sửa để thêm một chiếc hẹn mới.</p>'}</div></section>`;
+      const icon = activity.type === 'transport' ? '↗' : activity.type === 'hotel' ? '⌂' : '♧';
+      const media = imageFor(place) ? photo(place, 'activity-photo') : `<div class="activity-icon" aria-hidden="true">${icon}</div>`;
+      const showPlace = place && !activity.title.toLocaleLowerCase('vi').includes(place.name.toLocaleLowerCase('vi'));
+      const important = activity.type === 'transport' || activity.type === 'hotel';
+      const details = `${!important && activity.notes ? `<p class="activity-notes">${escape(activity.notes)}</p>` : ''}${activity.alternative ? `<p class="activity-notes">Phương án khác: ${escape(activity.alternative)}</p>` : ''}`;
+      return `<article class="activity${personal[activity.id] ? ' completed' : ''}" data-activity-id="${activity.id}"><div class="activity-time">${escape(activity.start)}${activity.end ? `<br>– ${escape(activity.end)}` : ''}</div>${media}<div class="activity-main"><div class="badges"><span class="badge${optional ? ' optional' : ''}">${escape(types[activity.type] || activity.type)}</span>${priorityBadge(activity.priority)}</div><h4>${escape(activity.title)}</h4>${showPlace ? `<p class="activity-place">Địa điểm: ${escape(place.name)}</p>` : ''}${activity.description ? `<p>${escape(activity.description)}</p>` : ''}${important && activity.notes ? `<p class="activity-notes">${escape(activity.notes)}</p>` : ''}${details ? `<details class="activity-details" data-notes-id="${activity.id}"${openNotes.has(activity.id) ? ' open' : ''}><summary data-notes-toggle="${activity.id}">Xem ghi chú${activity.alternative ? ' & phương án khác' : ''}</summary>${details}</details>` : ''}${place ? `<a href="${escape(mapsUrl(place))}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>` : ''}</div><label class="completion"><input type="checkbox" data-complete="${activity.id}" ${personal[activity.id] ? 'checked' : ''} aria-label="Hoàn thành cá nhân: ${escape(activity.title)}" title="Chỉ lưu trên trình duyệt này"></label><div class="activity-actions edit-only"><button data-edit="activities" data-id="${activity.id}">Sửa</button><button data-insert-after="${activity.id}" data-day-id="${day.id}">+ Thêm bên dưới</button><button data-move="${activity.id}" data-direction="-1" ${visibleIndex === 0 ? 'disabled' : ''} aria-label="Đưa ${escape(activity.title)} lên">↑ Lên</button><button data-move="${activity.id}" data-direction="1" ${visibleIndex === activities.length - 1 ? 'disabled' : ''}>↓ Xuống</button><button class="delete-action" data-delete="activities" data-id="${activity.id}">Xóa</button></div></article>`;
+    }).join('') || '<p class="empty-state">Chưa có hoạt động phù hợp. Bật chỉnh sửa để thêm một chiếc hẹn mới.</p>'}</div><button class="button button-outline day-add-bottom edit-only" data-add-day="${day.id}">+ Thêm hoạt động vào Ngày ${day.number}</button></section>`;
   }).join('');
   bindImageFallbacks($('#timeline'));
+  updateQuickAdd();
 }
 
 function renderPlaces() {
@@ -178,48 +234,83 @@ function renderFood() {
 
 function renderMap() {
   const day = seed.days.find((entry) => entry.id === $('#map-day').value) || seed.days[0];
-  const places = [...new Map(sortedActivities(day.id).map((activity) => placeById(activity.placeId)).filter(Boolean).map((place) => [place.id, place])).values()];
-  const hotel = data.places.find((place) => place.name.includes('Charlie'));
-  if (hotel && !places.some((place) => place.id === hotel.id)) {
+  const places = dayPlaces(day.id, $('#optional').checked);
+  const hotel = data.places.find((place) => place.category === 'hotel');
+  if (hotel && places.length && places[0].id !== hotel.id) {
     places.unshift(hotel);
   }
-  const routePlaces = places.slice(0, 9);
-  const route = new URL('https://www.google.com/maps/dir/');
-  route.searchParams.set('api', '1');
-  if (routePlaces.length > 1) {
-    route.searchParams.set('origin', `${routePlaces[0].name} ${routePlaces[0].address} Đà Lạt`);
-    route.searchParams.set('destination', `${routePlaces.at(-1).name} ${routePlaces.at(-1).address} Đà Lạt`);
-    route.searchParams.set('waypoints', routePlaces.slice(1, -1).map((place) => `${place.name} ${place.address} Đà Lạt`).join('|'));
-    route.searchParams.set('travelmode', 'driving');
+  const routes = [];
+  // Two intermediate stops per link keep each segment small on phones.
+  for (let start = 0; start < places.length - 1; start += 3) {
+    const segment = places.slice(start, start + 4);
+    const query = (place) => `${place.name} ${place.address} Đà Lạt`;
+    const url = new URL('https://www.google.com/maps/dir/');
+    url.searchParams.set('api', '1');
+    url.searchParams.set('origin', query(segment[0]));
+    url.searchParams.set('destination', query(segment[segment.length - 1]));
+    if (segment.length > 2) {
+      url.searchParams.set('waypoints', segment.slice(1, -1).map(query).join('|'));
+    }
+    url.searchParams.set('travelmode', 'driving');
+    routes.push(`<a class="button button-cream" href="${escape(url.href)}" target="_blank" rel="noopener noreferrer">${places.length > 4 ? `Mở chặng ${routes.length + 1}` : 'Mở cung đường'} ↗</a>`);
   }
-  $('#map-content').innerHTML = `<div class="route-art"><span class="eyebrow">DAY 0${seed.days.indexOf(day) + 1} · THE LITTLE ROAD TRIP</span><h3>${escape(day.title)}</h3><p>${escape(day.route)}</p><p>Cung đường tham khảo từ các điểm hiện có. Google Maps có thể giới hạn số điểm dừng trên điện thoại; hãy kiểm tra từng điểm.</p>${routePlaces.length > 1 ? `<a class="button button-cream" href="${escape(route.href)}" target="_blank" rel="noopener noreferrer">Mở cung đường ↗</a>` : ''}</div><div class="route-stops">${places.map((place, index) => `<div class="map-stop"><div><span>${String(index + 1).padStart(2, '0')}</span>${escape(place.name)}</div><a href="${escape(mapsUrl(place))}" target="_blank" rel="noopener noreferrer" aria-label="Bản đồ ${escape(place.name)}">Maps ↗</a></div>`).join('') || '<p>Chưa có địa điểm cho ngày này.</p>'}</div>`;
+  $('#map-content').innerHTML = `<div class="route-art"><span class="eyebrow">NGÀY 0${day.number} · THE LITTLE ROAD TRIP</span><h3>${escape(day.title)}</h3><p>${escape(places.map((place) => place.name).join(' → ') || 'Chưa có địa điểm')}</p><p>${$('#optional').checked ? 'Có cả điểm tùy chọn/dự phòng.' : 'Chỉ các điểm trong lịch chính.'} Route lấy từ địa điểm đã gắn vào lịch, thêm khách sạn làm điểm xuất phát nếu cần; chưa gồm hoạt động không gắn địa điểm. Kiểm tra đúng cơ sở trên Maps.</p>${routes.length > 1 ? `<p>Cung đường chia thành ${routes.length} chặng nối tiếp; không bỏ bớt điểm.</p>` : ''}<div class="card-links">${routes.join('')}</div></div><div class="route-stops">${places.map((place, index) => `<div class="map-stop"><div><span>${String(index + 1).padStart(2, '0')}</span>${escape(place.name)}</div><a href="${escape(mapsUrl(place))}" target="_blank" rel="noopener noreferrer" aria-label="Bản đồ ${escape(place.name)}">Maps ↗</a></div>`).join('') || '<p>Chưa có địa điểm cho ngày này.</p>'}</div>`;
 }
 
 function renderNotes() {
   $('#notes-grid').innerHTML = data.notes.filter((note) => !note.id.startsWith('outfit-')).map((note) => `<article class="note-card"><h3>${escape(note.title)}</h3>${note.kind === 'checklist' ? note.body.split('\n').filter(Boolean).map((line, index) => `<label class="note-check"><input type="checkbox" data-personal="${escape(`${note.id}:${index}:${line}`)}" ${personal[`${note.id}:${index}:${line}`] ? 'checked' : ''}>${escape(line)}</label>`).join('') : `<p>${escape(note.body)}</p>`}<div class="card-links"><button class="text-button edit-only" data-edit="notes" data-id="${note.id}">Sửa ghi chú</button><button class="text-button edit-only" data-delete="notes" data-id="${note.id}">Xóa</button></div></article>`).join('') || '<p class="empty-state">Chưa có ghi chú chung.</p>';
 }
 
-function render() {
+function render(changed = new Set(['activities', 'places', 'restaurants', 'notes'])) {
+  const activeKey = focusKey(document.activeElement);
+  const anchor = $$('#timeline .activity').find((element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.bottom > $('.site-header').offsetHeight && rect.top < window.innerHeight;
+  });
+  const anchorTop = anchor?.getBoundingClientRect().top;
+  const anchorId = anchor?.dataset.activityId;
+  const scheduleChanged = ['activities', 'places', 'restaurants'].some((name) => changed.has(name));
   const mapDay = $('#map-day').value;
-  renderDays();
-  if (mapDay) {
-    $('#map-day').value = mapDay;
+  if (scheduleChanged || changed.has('notes')) {
+    renderDays();
+    if (mapDay) {
+      $('#map-day').value = mapDay;
+    }
   }
-  const current = $('#place-filter').value;
-  const unique = [...new Set(data.places.map((place) => place.category))];
-  $('#place-filter').innerHTML = '<option value="all">Tất cả</option>' + unique.map((category) => `<option value="${escape(category)}">${escape(categories[category] || category)}</option>`).join('');
-  $('#place-filter').value = unique.includes(current) ? current : 'all';
-  renderTimeline();
-  renderPlaces();
-  renderFood();
-  renderMap();
-  renderNotes();
+  if (changed.has('places')) {
+    const current = $('#place-filter').value;
+    const unique = [...new Set(data.places.map((place) => place.category))];
+    $('#place-filter').innerHTML = '<option value="all">Tất cả</option>' + unique.map((category) => `<option value="${escape(category)}">${escape(categories[category] || category)}</option>`).join('');
+    $('#place-filter').value = unique.includes(current) ? current : 'all';
+    renderPlaces();
+  }
+  if (scheduleChanged) {
+    renderTimeline();
+    renderMap();
+  }
+  if (changed.has('activities') || changed.has('restaurants')) {
+    renderFood();
+  }
+  if (changed.has('notes')) {
+    renderNotes();
+  }
   bindImageFallbacks($('#day-cards'));
+  if (anchorId && !dialog.open) {
+    const nextAnchor = $(`[data-activity-id="${CSS.escape(anchorId)}"]`);
+    if (nextAnchor && Math.abs(nextAnchor.getBoundingClientRect().top - anchorTop) > 1) {
+      window.scrollBy({ top: nextAnchor.getBoundingClientRect().top - anchorTop, behavior: 'instant' });
+    }
+  }
+  if (activeKey && !dialog.open) {
+    $(activeKey)?.focus({ preventScroll: true });
+  }
 }
 
 const dialog = $('#editor');
 function openDialog(html) {
   returnFocus = document.activeElement;
+  returnFocusKey = focusKey(returnFocus);
+  formSnapshot = '';
   $('#dialog-content').innerHTML = html;
   if (!dialog.open) {
     dialog.showModal();
@@ -230,9 +321,17 @@ function openDialog(html) {
   });
 }
 
+function formState(form) {
+  return JSON.stringify([...new FormData(form)].filter(([name]) => name !== 'catalogSearch'));
+}
+
 function closeDialog() {
   if (busy) {
     toast('Đang lưu. Vui lòng chờ xác nhận.');
+    return;
+  }
+  const form = $('#edit-form');
+  if (form && formState(form) !== formSnapshot && !confirm('Bạn có thay đổi chưa lưu. Bỏ các thay đổi và đóng form?')) {
     return;
   }
   dialog.close();
@@ -241,13 +340,21 @@ function closeDialog() {
 dialog.addEventListener('close', () => {
   if (returnFocus?.isConnected) {
     returnFocus.focus();
+  } else if (returnFocusKey && $(returnFocusKey)) {
+    $(returnFocusKey).focus({ preventScroll: true });
   } else {
     $('#edit-toggle').focus();
   }
 });
 dialog.addEventListener('cancel', (event) => {
-  if (busy) {
+  event.preventDefault();
+  closeDialog();
+});
+window.addEventListener('beforeunload', (event) => {
+  const form = $('#edit-form');
+  if (busy || (form && formState(form) !== formSnapshot)) {
     event.preventDefault();
+    event.returnValue = '';
   }
 });
 $('#close-dialog').addEventListener('click', closeDialog);
@@ -285,9 +392,8 @@ function timeField(name, label, value, required = false) {
 
 function blankRecord(collection) {
   if (collection === 'activities') {
-    const dayId = dayFilter === 'all' ? 'day-1' : dayFilter;
-    const maxOrder = Math.max(0, ...sortedActivities(dayId).map((activity) => activity.order));
-    return { id: newId('act'), revision: 1, dayId, title: '', start: '', end: '', type: 'main', placeId: '', description: '', notes: '', priority: 'main', order: maxOrder + 100, alternative: '' };
+    const dayId = currentDay();
+    return { id: newId('act'), revision: 1, dayId, title: '', start: '', end: '', type: 'main', placeId: '', description: '', notes: '', priority: 'main', order: 100, alternative: '' };
   }
   if (collection === 'notes') {
     return { id: newId('note'), revision: 1, title: '', body: '', kind: 'general' };
@@ -295,7 +401,27 @@ function blankRecord(collection) {
   return { id: newId(collection === 'restaurants' ? 'food' : 'place'), revision: 1, name: '', category: collection === 'restaurants' ? 'food' : 'nature', address: '', description: '', notes: '', images: [], imageCredit: '', googleMapsUrl: '', latitude: null, longitude: null, priority: 'main', tags: [], verificationStatus: 'needs-confirmation', dish: '' };
 }
 
-function editForm(collection, id = null, preset = {}) {
+function positionOptions(dayId) {
+  return [['end', 'Cuối ngày'], ['start', 'Đầu ngày'], ...sortedActivities(dayId).map((activity) => [`after:${activity.id}`, `Sau: ${activity.title}`])];
+}
+
+function generatedMapsUrl(place) {
+  if (!place.googleMapsUrl) {
+    return true;
+  }
+  try {
+    const url = new URL(place.googleMapsUrl);
+    return url.hostname === 'www.google.com' && url.pathname === '/maps/search/' && url.searchParams.get('query') === `${place.name} ${place.address} Đà Lạt`;
+  } catch {
+    return false;
+  }
+}
+
+function editForm(collection, id = null, preset = {}, afterId = null) {
+  if (busy) {
+    toast('Đang lưu thay đổi. Vui lòng chờ xác nhận.');
+    return;
+  }
   if (!editing || repo?.readOnly) {
     return;
   }
@@ -304,19 +430,40 @@ function editForm(collection, id = null, preset = {}) {
     toast('Mục này đã được xóa. Hãy tải lại danh sách.', true);
     return;
   }
+  if (afterId && !data.activities.some((activity) => activity.id === afterId && activity.dayId === preset.dayId)) {
+    toast('Hoạt động vừa bị xóa hoặc chuyển ngày. Hãy chọn lại vị trí.', true);
+    return;
+  }
   const record = { ...(original || blankRecord(collection)), ...preset };
+  let inlinePlace;
+  let catalogOptions = [];
   let fields = '';
   if (collection === 'activities') {
-    fields = field('title', 'Tên hoạt động', record.title, { required: true, full: true, max: 160 }) + field('dayId', 'Ngày', record.dayId, { options: seed.days.map((day, index) => [day.id, `Day ${index + 1} · ${day.date}`]) }) + field('type', 'Loại hoạt động', record.type, { options: Object.entries(types) }) + timeField('start', 'Bắt đầu / khung giờ', record.start, true) + timeField('end', 'Kết thúc (nếu có)', record.end) + field('placeId', 'Địa điểm / nhà hàng', record.placeId, { full: true, options: [['', 'Không gắn địa điểm'], ...data.places.map((place) => [place.id, `Địa điểm · ${place.name}`]), ...data.restaurants.map((place) => [place.id, `Quán · ${place.name}`])] }) + '<div class="form-field full"><button type="button" class="text-button" id="inline-place">+ Tạo địa điểm mới ngay trong form</button></div>' + field('priority', 'Ưu tiên', record.priority, { options: priorityOptions(record.priority) }) + field('description', 'Mô tả', record.description, { textarea: true, full: true }) + field('notes', 'Ghi chú', record.notes, { textarea: true, full: true }) + field('alternative', 'Phương án thay thế', record.alternative, { textarea: true, full: true });
+    fields = field('title', 'Tên hoạt động', record.title, { required: true, full: true, max: 160 }) + field('dayId', 'Ngày', record.dayId, { required: true, options: [['', 'Chọn ngày…'], ...seed.days.map((day) => [day.id, `Ngày ${day.number} · ${day.date}`])] }) + field('type', 'Loại hoạt động', record.type, { options: Object.entries(types) }) + timeField('start', 'Bắt đầu / khung giờ', record.start, true) + timeField('end', 'Kết thúc (nếu có)', record.end) + (!id ? field('position', 'Vị trí trong ngày', afterId ? `after:${afterId}` : 'end', { full: true, options: positionOptions(record.dayId) }) : '') + field('catalogSearch', 'Tìm địa điểm hoặc quán', '', { type: 'search', full: true, max: 200 }) + field('placeId', 'Địa điểm / nhà hàng', record.placeId, { full: true, options: [['', 'Không gắn địa điểm'], ...data.places.map((place) => [place.id, `Địa điểm · ${place.name}`]), ...data.restaurants.map((place) => [place.id, `Quán · ${place.name}`])] }) + '<div class="form-field full"><button type="button" class="text-button" id="inline-place">+ Tạo địa điểm mới ngay trong form</button></div>' + '<details class="form-more"><summary>Thông tin thêm</summary><div class="form-grid">' + field('priority', 'Ưu tiên', record.priority, { options: priorityOptions(record.priority) }) + field('description', 'Mô tả', record.description, { textarea: true, full: true }) + field('notes', 'Ghi chú', record.notes, { textarea: true, full: true }) + field('alternative', 'Phương án thay thế', record.alternative, { textarea: true, full: true }) + '</div></details>';
   } else if (collection === 'notes') {
     fields = field('title', 'Tiêu đề', record.title, { required: true, full: true, max: 160 }) + field('kind', 'Loại ghi chú', record.kind, { options: uniqueOptions([['general', 'Ghi chú chung'], ['checklist', 'Checklist'], ['outfit', 'Trang phục'], ['transport', 'Di chuyển'], ['weather', 'Thời tiết']], record.kind) }) + field('body', 'Nội dung', record.body, { full: true, textarea: true, required: true, max: 5000, help: 'Với checklist, mỗi dòng là một mục. Dấu tích chỉ lưu riêng trên trình duyệt.' });
   } else {
-    fields = field('name', 'Tên địa điểm / quán', record.name, { required: true, full: true, max: 160 }) + field('category', 'Danh mục', record.category, { options: uniqueOptions(Object.entries(categories), record.category) }) + field('priority', 'Ưu tiên', record.priority, { options: priorityOptions(record.priority) }) + field('address', 'Địa chỉ tham khảo', record.address, { full: true, max: 300 }) + (collection === 'restaurants' ? field('dish', 'Món nổi bật', record.dish, { full: true, max: 300 }) : '') + field('description', 'Mô tả', record.description, { full: true, textarea: true }) + field('googleMapsUrl', 'Google Maps URL', record.googleMapsUrl, { full: true, max: 1500, help: 'Để trống sẽ tạo link Google Maps Search từ tên và địa chỉ.' }) + field('image', 'Ảnh URL hoặc local asset', record.images[0] || '', { full: true, max: 1500, help: 'HTTPS hoặc đường dẫn tương đối, VD: assets/spots/anh.jpg. Chỉ dùng ảnh có quyền sử dụng.' }) + field('imageCredit', 'Nguồn ảnh / tác giả / giấy phép', record.imageCredit, { full: true, max: 500 }) + field('tags', 'Tags (phân cách bằng dấu phẩy)', record.tags.join(', '), { full: true, max: 500 }) + field('verificationStatus', 'Trạng thái xác minh', record.verificationStatus, { options: uniqueOptions([['needs-confirmation', 'Cần xác nhận'], ['considering', 'Đang cân nhắc'], ['verified', 'Đã xác minh']], record.verificationStatus) }) + field('notes', 'Ghi chú', record.notes, { full: true, textarea: true });
+    fields = field('name', 'Tên địa điểm / quán', record.name, { required: true, full: true, max: 160 }) + field('category', 'Danh mục', record.category, { options: uniqueOptions(Object.entries(categories), record.category) }) + field('priority', 'Ưu tiên', record.priority, { options: priorityOptions(record.priority) }) + field('address', 'Địa chỉ tham khảo', record.address, { full: true, max: 300 }) + (collection === 'restaurants' ? field('dish', 'Món nổi bật', record.dish, { full: true, max: 300 }) : '') + field('description', 'Mô tả', record.description, { full: true, textarea: true }) + field('googleMapsUrl', 'Google Maps URL', record.googleMapsUrl, { full: true, max: 1500, help: 'Để trống sẽ tạo link Google Maps Search từ tên và địa chỉ.' }) + field('image', 'Ảnh URL hoặc local asset', record.images[0] || '', { full: true, max: 1500, help: 'Ảnh đại diện: HTTPS hoặc assets/spots/anh.jpg. Các ảnh khác được giữ khi sửa trường khác.' }) + field('imageCredit', 'Nguồn ảnh / tác giả / giấy phép', record.imageCredit, { full: true, max: 500 }) + field('tags', 'Tags (phân cách bằng dấu phẩy)', record.tags.join(', '), { full: true, max: 500 }) + field('verificationStatus', 'Trạng thái xác minh', record.verificationStatus, { options: uniqueOptions([['needs-confirmation', 'Cần xác nhận'], ['considering', 'Đang cân nhắc'], ['verified', 'Đã xác minh']], record.verificationStatus) }) + field('notes', 'Ghi chú', record.notes, { full: true, textarea: true });
   }
   const title = `${id ? 'Chỉnh sửa' : 'Thêm'} ${({ activities: 'hoạt động', places: 'địa điểm', restaurants: 'quán ăn', notes: 'ghi chú' })[collection]}`;
-  openDialog(`<h2 class="dialog-title" id="dialog-title">${title}</h2><form id="edit-form"><div class="form-grid">${fields}</div><p class="form-error" id="form-error" role="alert"></p><div class="form-actions"><button type="button" class="button button-outline" id="cancel-form">Hủy</button><button type="submit" class="button" id="save-form">Lưu thay đổi ↗</button></div></form>`);
+  openDialog(`<h2 class="dialog-title" id="dialog-title">${title}</h2><form id="edit-form"><fieldset id="edit-fields"><div class="form-grid">${fields}</div></fieldset><p class="form-error" id="form-error" role="alert"></p><details id="draft-backup" hidden><summary>Xem bản nháp để sao chép</summary><textarea readonly aria-label="Bản nháp hiện tại"></textarea></details><div class="form-actions"><button type="button" class="button button-outline" id="cancel-form">Hủy</button><button type="submit" class="button" id="save-form">Lưu thay đổi ↗</button></div></form>`);
+  const form = $('#edit-form');
   $('#cancel-form').addEventListener('click', closeDialog);
   if (collection === 'activities') {
+    const daySelect = $('[name="dayId"]', form);
+    daySelect.addEventListener('change', () => {
+      const position = $('[name="position"]', form);
+      if (position) {
+        position.innerHTML = positionOptions(daySelect.value).map(([value, text]) => `<option value="${escape(value)}">${escape(text)}</option>`).join('');
+      }
+    });
+    const catalog = $('[name="placeId"]', form);
+    catalogOptions = [...catalog.options].map((option) => ({ value: option.value, text: option.textContent }));
+    $('[name="catalogSearch"]', form).addEventListener('input', (event) => {
+      const selected = catalog.value;
+      const query = event.target.value.trim().toLocaleLowerCase('vi');
+      catalog.replaceChildren(...catalogOptions.filter((option) => !option.value || option.value === selected || option.text.toLocaleLowerCase('vi').includes(query)).map((option) => new Option(option.text, option.value, false, option.value === selected)));
+    });
     $('#inline-place').addEventListener('click', () => {
       const content = $('#dialog-content');
       const inline = document.createElement('fieldset');
@@ -327,12 +474,13 @@ function editForm(collection, id = null, preset = {}) {
       $('input', inline).focus();
     });
   }
-  $('#edit-form').addEventListener('submit', async (event) => {
+  formSnapshot = formState(form);
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy) {
       return;
     }
-    const values = Object.fromEntries(new FormData(event.currentTarget));
+    const values = Object.fromEntries(new FormData(form));
     const next = { ...record };
     const fieldsToCopy = collection === 'activities' ? ['title', 'dayId', 'type', 'start', 'end', 'placeId', 'priority', 'description', 'notes', 'alternative'] : collection === 'notes' ? ['title', 'kind', 'body'] : ['name', 'category', 'priority', 'address', 'description', 'googleMapsUrl', 'imageCredit', 'verificationStatus', 'notes'];
     fieldsToCopy.forEach((key) => {
@@ -350,8 +498,8 @@ function editForm(collection, id = null, preset = {}) {
         if (/^\d{2}:\d{2}$/.test(next.start) && /^\d{2}:\d{2}$/.test(next.end) && next.end <= next.start) {
           throw new Error('Giờ kết thúc cần sau giờ bắt đầu.');
         }
-        if (next.dayId !== record.dayId) {
-          next.order = Math.max(0, ...sortedActivities(next.dayId).map((activity) => activity.order)) + 100;
+        if (next.placeId && !placeById(next.placeId)) {
+          throw new Error('Địa điểm vừa bị xóa. Hãy chọn lại địa điểm.');
         }
       } else if (collection !== 'notes') {
         if (values.image.trim() && !safeUrl(values.image.trim())) {
@@ -360,36 +508,52 @@ function editForm(collection, id = null, preset = {}) {
         if (next.googleMapsUrl && !safeUrl(next.googleMapsUrl, 'maps')) {
           throw new Error('Vui lòng dùng liên kết Google Maps HTTPS hợp lệ.');
         }
-        next.images = values.image.trim() ? [values.image.trim()] : [];
+        next.images = values.image.trim() ? [values.image.trim(), ...record.images.slice(1)] : [];
+        if ((next.name !== record.name || next.address !== record.address) && next.googleMapsUrl === record.googleMapsUrl && generatedMapsUrl(record)) {
+          next.googleMapsUrl = '';
+        }
         next.tags = values.tags.split(',').map((tag) => tag.trim()).filter(Boolean);
         if (collection === 'restaurants') {
           next.dish = values.dish.trim();
         }
       }
+      validateRecord(collection, { ...next, revision: original ? original.revision + 1 : 1 });
       busy = true;
+      $('#edit-fields').disabled = true;
       $('#save-form').disabled = true;
       $('#save-form').textContent = 'Đang lưu…';
       $('#form-error').textContent = '';
       if (values.newPlaceName) {
-        const place = { ...blankRecord('places'), name: values.newPlaceName.trim(), address: values.newPlaceAddress.trim() };
-        await repo.save('places', place, 0);
+        inlinePlace = inlinePlace || { ...blankRecord('places'), name: values.newPlaceName.trim(), address: values.newPlaceAddress.trim() };
+        const place = { ...inlinePlace, name: values.newPlaceName.trim(), address: values.newPlaceAddress.trim() };
+        const existing = data.places.find((entry) => entry.id === place.id);
+        if (!existing) {
+          await repo.save('places', place, 0);
+        } else if (existing.name !== place.name || existing.address !== place.address) {
+          throw new Error('Địa điểm tạo trước đó đã thay đổi. Chọn lại từ danh sách để tránh ghi đè.');
+        }
         next.placeId = place.id;
-        const selector = $('[name="placeId"]', event.currentTarget);
+        const selector = $('[name="placeId"]', form);
         const option = document.createElement('option');
         option.value = place.id;
         option.textContent = place.name;
         selector.append(option);
+        catalogOptions.push({ value: place.id, text: `Địa điểm · ${place.name}` });
         selector.value = place.id;
-        $('[name="newPlaceName"]', event.currentTarget).closest('fieldset').remove();
+        $('[name="newPlaceName"]', form).closest('fieldset').remove();
         toast('Đã tạo địa điểm. Đang lưu hoạt động…');
       }
-      await repo.save(collection, next, original ? original.revision : 0);
+      const position = collection === 'activities' && (!original || next.dayId !== record.dayId) ? values.position || 'end' : null;
+      await repo.save(collection, next, original ? original.revision : 0, position);
       busy = false;
       dialog.close();
       toast(repo.mode === 'cloud' ? 'Đã lưu lên cloud.' : 'Đã lưu trên trình duyệt này.');
     } catch (error) {
       busy = false;
       $('#form-error').textContent = error.message || 'Không lưu được. Nội dung trong form vẫn được giữ lại.';
+      $('#edit-fields').disabled = false;
+      $('#draft-backup').hidden = false;
+      $('textarea', $('#draft-backup')).value = JSON.stringify(values, null, 2);
       $('#save-form').disabled = false;
       $('#save-form').textContent = 'Thử lưu lại';
     }
@@ -434,26 +598,27 @@ async function removeRecord(collection, id) {
 }
 
 async function moveActivity(id, direction) {
-  if (busy || !editing) {
+  if (busy || !editing || repo.readOnly) {
     return;
   }
   const record = data.activities.find((activity) => activity.id === id);
+  if (!record) {
+    toast('Hoạt động đã bị xóa. Hãy xem lịch mới nhất.', true);
+    return;
+  }
   const list = sortedActivities(record.dayId);
+  const visible = list.filter((activity) => $('#optional').checked || !['optional', 'backup'].includes(activity.type));
+  const target = visible[visible.findIndex((activity) => activity.id === id) + direction];
+  if (!target) {
+    return;
+  }
   const index = list.findIndex((activity) => activity.id === id);
-  const target = index + direction;
-  if (!list[target]) {
-    return;
-  }
-  const before = direction < 0 ? list[target - 1] : list[target];
-  const after = direction < 0 ? list[target] : list[target + 1];
-  const order = before && after ? (before.order + after.order) / 2 : before ? before.order + 100 : after.order / 2;
-  if (order === before?.order || order === after?.order) {
-    toast('Khoảng thứ tự quá nhỏ. Xuất và nhập lại bản sao để chuẩn hóa thứ tự.', true);
-    return;
-  }
+  const targetIndex = list.findIndex((activity) => activity.id === target.id);
+  list.splice(index, 1);
+  list.splice(targetIndex, 0, record);
   busy = true;
   try {
-    await repo.save('activities', { ...record, order }, record.revision);
+    await repo.reorderActivities(record.dayId, list);
     toast('Đã đổi thứ tự.');
   } catch (error) {
     toast(error.message, true);
@@ -477,9 +642,16 @@ document.addEventListener('click', (event) => {
     input.placeholder = wasClock ? 'VD: Buổi tối, Chiều…' : '';
     button.textContent = wasClock ? 'Chọn giờ bằng picker' : 'Nhập khung giờ bằng chữ';
     input.focus();
+  } else if (button.dataset.addDay) {
+    editForm('activities', null, { dayId: button.dataset.addDay });
+  } else if (button.dataset.insertAfter) {
+    editForm('activities', null, { dayId: button.dataset.dayId }, button.dataset.insertAfter);
   } else if (button.dataset.tab || button.dataset.day) {
     dayFilter = button.dataset.tab || button.dataset.day;
+    $('#map-day').value = dayFilter === 'all' ? $('#map-day').value : dayFilter;
     renderTimeline();
+    renderMap();
+    $('#itinerary').scrollIntoView({ block: 'start' });
   } else if (button.dataset.edit) {
     editForm(button.dataset.edit, button.dataset.id);
   } else if (button.dataset.detail) {
@@ -490,9 +662,14 @@ document.addEventListener('click', (event) => {
     moveActivity(button.dataset.move, Number(button.dataset.direction));
   } else if (button.dataset.use) {
     const place = placeById(button.dataset.use);
+    if (!place) {
+      toast('Địa điểm đã bị xóa. Hãy chọn lại.', true);
+      return;
+    }
     editForm('activities', null, { title: place.name, placeId: place.id, type: data.restaurants.includes(place) ? 'food' : place.category === 'coffee' ? 'coffee' : 'main' });
   } else if (button.dataset.action) {
-    editForm(({ 'add-activity': 'activities', 'add-place': 'places', 'add-restaurant': 'restaurants', 'add-note': 'notes' })[button.dataset.action]);
+    const collection = ({ 'add-activity': 'activities', 'add-place': 'places', 'add-restaurant': 'restaurants', 'add-note': 'notes' })[button.dataset.action];
+    editForm(collection, null, collection === 'activities' ? { dayId: currentDay() } : {});
   }
 });
 
@@ -523,13 +700,27 @@ $('#edit-toggle').addEventListener('click', () => {
   document.body.classList.toggle('editing', editing);
   $('#edit-toggle').setAttribute('aria-pressed', String(editing));
   $('#edit-toggle').textContent = editing ? 'Xong chỉnh sửa ✓' : 'Chỉnh sửa ↗';
+  updateQuickAdd();
 });
-$('#optional').addEventListener('change', renderTimeline);
+$('#optional').addEventListener('change', () => {
+  renderTimeline();
+  renderMap();
+});
 $('#place-search').addEventListener('input', renderPlaces);
 $('#place-filter').addEventListener('change', renderPlaces);
 $('#food-search').addEventListener('input', renderFood);
 $('#food-priority').addEventListener('change', renderFood);
 $('#map-day').addEventListener('change', renderMap);
+window.addEventListener('scroll', () => {
+  if (quickAddFrame || !editing) {
+    return;
+  }
+  quickAddFrame = requestAnimationFrame(() => {
+    quickAddFrame = null;
+    updateQuickAdd();
+  });
+}, { passive: true });
+window.addEventListener('resize', updateQuickAdd);
 $('#share').addEventListener('click', async () => {
   const url = location.href.split('#')[0];
   const text = repo?.mode === 'local' ? 'Đà Lạt Trip 2026 — dữ liệu Local Mode trên máy bạn không được chia sẻ qua link.' : 'Đà Lạt Trip 2026 — lịch trình của chúng mình';
@@ -715,8 +906,12 @@ async function init() {
   }
   try {
     repo = await createRepository((next) => {
+      const changed = new Set(['activities', 'places', 'restaurants', 'notes'].filter((name) => !rendered || JSON.stringify(data[name]) !== JSON.stringify(next[name])));
       data = next;
-      render();
+      if (changed.size) {
+        render(changed);
+        rendered = true;
+      }
       if (repo) {
         updateMode();
       }
@@ -725,7 +920,6 @@ async function init() {
       $('#save-status').dataset.state = status.state;
     });
     data = repo.data;
-    render();
     updateMode();
     if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const observer = new IntersectionObserver((entries) => {

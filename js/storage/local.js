@@ -1,5 +1,5 @@
-import { seed } from "../data/seed.js?v=20261119-2";
-import { validateBackup, validateRecord } from "../data/schema.js?v=20261119-2";
+import { seed } from "../data/seed.js?v=20261203-2";
+import { validateBackup, validateRecord } from "../data/schema.js?v=20261203-2";
 
 export const collections = ["activities", "places", "restaurants", "notes"];
 const KEY = "dalat-trip-data-v1";
@@ -8,6 +8,40 @@ export const seedBackup = () => Object.fromEntries([
   ["schemaVersion", 1],
   ...collections.map((name) => [name, clone(seed[name])])
 ]);
+
+export function activityPlacement(activities, record, position) {
+  let list = activities.filter((activity) => activity.dayId === record.dayId && activity.id !== record.id)
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const anchor = position === "start" || position === "end" ? -1 : list.findIndex((activity) => `after:${activity.id}` === position);
+  if (position !== "start" && position !== "end" && anchor < 0) {
+    throw new Error("Hoạt động tại vị trí đã chọn vừa bị xóa hoặc chuyển ngày. Hãy chọn lại vị trí.");
+  }
+  const index = position === "start" ? 0 : position === "end" ? list.length : anchor + 1;
+  const calculate = () => {
+    const before = list[index - 1];
+    const after = list[index];
+    const value = before && after ? (before.order + after.order) / 2 : before ? before.order + 100 : after ? after.order / 2 : 100;
+    return value >= 0 && value <= 100000 && (!before || value > before.order) && (!after || value < after.order) ? value : null;
+  };
+  let order = calculate();
+  const updates = [];
+  if (order === null) {
+    list = list.map((activity, index) => {
+      if (activity.order === (index + 1) * 100) {
+        return activity;
+      }
+      const updated = { ...activity, order: (index + 1) * 100, revision: activity.revision + 1 };
+      validateRecord("activities", updated);
+      updates.push(updated);
+      return updated;
+    });
+    order = calculate();
+  }
+  if (order === null) {
+    throw new Error("Chưa thể chèn vào vị trí này. Hãy chọn lại vị trí.");
+  }
+  return { order, updates };
+}
 
 export function localAdapter(onChange, onStatus) {
   const stored = localStorage.getItem(KEY);
@@ -41,7 +75,7 @@ export function localAdapter(onChange, onStatus) {
     get data() {
       return clone(data);
     },
-    async save(name, record, expectedRevision = 0) {
+    async save(name, record, expectedRevision = 0, position = null) {
       guard(name);
       return mutate((next) => {
         const index = next[name].findIndex((item) => item.id === record.id);
@@ -50,12 +84,39 @@ export function localAdapter(onChange, onStatus) {
           throw new Error("Nội dung đã thay đổi ở tab khác. Đóng form và mở lại trước khi sửa.");
         }
         const saved = { ...clone(record), revision: expectedRevision + 1 };
+        if (name === "activities" && position !== null) {
+          const placement = activityPlacement(next.activities, saved, position);
+          saved.order = placement.order;
+          placement.updates.forEach((activity) => {
+            next.activities[next.activities.findIndex((item) => item.id === activity.id)] = activity;
+          });
+        }
         validateRecord(name, saved);
         if (index < 0) {
           next[name].push(saved);
         } else {
           next[name][index] = saved;
         }
+        return next;
+      });
+    },
+    async reorderActivities(dayId, ordered) {
+      return mutate((next) => {
+        const current = next.activities.filter((activity) => activity.dayId === dayId);
+        if (current.length !== ordered.length || new Set(ordered.map((activity) => activity.id)).size !== ordered.length) {
+          throw new Error("Danh sách trong ngày đã thay đổi. Hãy thử lại với lịch mới nhất.");
+        }
+        ordered.forEach((expected, index) => {
+          const activity = current.find((item) => item.id === expected.id);
+          if (!activity || activity.revision !== expected.revision) {
+            throw new Error("Hoạt động đã thay đổi. Chưa lưu thứ tự mới; vui lòng thử lại.");
+          }
+          if (activity.order !== (index + 1) * 100) {
+            activity.order = (index + 1) * 100;
+            activity.revision += 1;
+            validateRecord("activities", activity);
+          }
+        });
         return next;
       });
     },
