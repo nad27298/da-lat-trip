@@ -1,10 +1,13 @@
-import { seed } from './data/seed.js?v=20261203-4';
-import { images } from './data/images.js?v=20261203-4';
-import { createRepository } from './storage/repository.js?v=20261203-4';
-import { validateBackup, validateRecord } from './data/schema.js?v=20261203-4';
+import { seed } from './data/seed.js?v=20261203-9';
+import { images } from './data/images.js?v=20261203-9';
+import { createRepository } from './storage/repository.js?v=20261203-9';
+import { validateBackup, validateRecord } from './data/schema.js?v=20261203-9';
+import { initWeather } from './weather.js?v=20261203-9';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const tripStart = Date.parse('2026-12-12T12:30:00+07:00');
+const tripEnd = Date.parse('2026-12-15T14:30:00+07:00');
 const escape = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const types = { main: 'Lịch chính', optional: 'Tùy chọn', food: 'Ăn uống', coffee: 'Cà phê', transport: 'Di chuyển', hotel: 'Khách sạn', backup: 'Dự phòng' };
 const categories = { nature: 'Thiên nhiên', coffee: 'Cà phê', architecture: 'Kiến trúc', city: 'Thành phố', 'check-in': 'Check-in', food: 'Ăn uống', optional: 'Ghé thêm', hotel: 'Lưu trú' };
@@ -649,6 +652,7 @@ document.addEventListener('click', (event) => {
     editForm('activities', null, { dayId: button.dataset.dayId }, button.dataset.insertAfter);
   } else if (button.dataset.tab || button.dataset.day) {
     dayFilter = button.dataset.tab || button.dataset.day;
+    setWeatherDay(dayFilter);
     $('#map-day').value = dayFilter === 'all' ? $('#map-day').value : dayFilter;
     renderTimeline();
     renderMap();
@@ -841,8 +845,8 @@ function updateMode() {
 }
 
 function initTripClock() {
-  const start = Date.parse('2026-12-12T12:30:00+07:00');
-  const end = Date.parse('2026-12-15T14:30:00+07:00');
+  const start = tripStart;
+  const end = tripEnd;
   const clock = $('#trip-clock');
   const title = $('#trip-clock-title');
   const caption = $('#trip-clock-caption');
@@ -940,5 +944,6 @@ async function init() {
     toast(error.message, true);
   }
 }
+const setWeatherDay = initWeather($('#trip-weather'), seed.days, tripStart, tripEnd);
 initTripClock();
 init();

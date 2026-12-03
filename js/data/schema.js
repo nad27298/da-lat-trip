@@ -1,4 +1,4 @@
-import { seed } from "./seed.js?v=20261203-4";
+import { seed } from "./seed.js?v=20261203-9";
 
 export const collections = ["activities", "places", "restaurants", "notes"];
 const fields = {

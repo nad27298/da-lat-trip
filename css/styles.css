@@ -789,6 +789,141 @@ p {
   flex-wrap:wrap;
 }
 
+.trip-weather {
+  margin-bottom:26px;
+  padding:14px;
+  border:1px solid #cfd7cc;
+  border-radius:16px;
+  background:linear-gradient(125deg, #faf5ea, #e1e9dd);
+  box-shadow:0 5px 16px #29483f0b;
+}
+
+.trip-weather h3,.trip-weather h4,.trip-weather p {
+  margin:0;
+}
+
+.trip-weather h3 {
+  font-size:1.25rem;
+  margin-bottom:10px;
+}
+
+.weather-content {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap:8px;
+  align-items:start;
+}
+
+.weather-day {
+  min-width:0;
+  padding:10px;
+  border-radius:10px;
+  background:#fffaf3b8;
+  font-size:.78rem;
+}
+
+.trip-weather h4 {
+  font-family:var(--sans);
+  font-size:.82rem;
+}
+
+.weather-day p,.weather-day details {
+  margin-top:4px;
+}
+
+.weather-condition {
+  display:flex;
+  gap:6px;
+  align-items:center;
+  margin-top:4px;
+}
+
+.weather-icon {
+  color:#426956;
+  width:23px;
+  height:23px;
+  flex:none;
+}
+
+.weather-day summary {
+  width:fit-content;
+  cursor:pointer;
+  font-weight:600;
+}
+
+.weather-hours {
+  display:flex;
+  gap:6px;
+  list-style:none;
+  margin:6px 0 0;
+  padding:4px;
+  overflow-x:auto;
+}
+
+.weather-hours li {
+  display:grid;
+  flex:0 0 70px;
+  justify-items:center;
+  align-content:start;
+  gap:3px;
+  padding:6px 2px;
+  border-radius:8px;
+  background:#eef0e6;
+  text-align:center;
+}
+
+.weather-hours .weather-hour-early {
+  background:#e3eade;
+}
+
+.weather-source {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 12px;
+  margin-top:8px;
+  font-size:.72rem;
+}
+
+.weather-status:empty {
+  display:none;
+}
+
+@media(max-width:700px) {
+  .trip-weather {
+    padding:10px;
+  }
+  .trip-weather h3 {
+    font-size:1.1rem;
+    margin-bottom:8px;
+  }
+  .weather-content {
+    grid-template-columns:repeat(2, minmax(0, 1fr));
+    gap:6px;
+  }
+  .weather-content > :only-child,
+  .weather-day:has(details[open]) {
+    grid-column:1 / -1;
+  }
+  .weather-day {
+    padding:8px;
+    line-height:1.35;
+  }
+  .weather-day p {
+    line-height:inherit;
+  }
+  .weather-condition {
+    flex-wrap:wrap;
+    gap:4px;
+  }
+  .weather-icon {
+    width:19px;
+    height:19px;
+  }
+  .weather-day summary {
+    padding:4px 0;
+  }
+}
+
 .day-tab {
   background:transparent;
   border:1px solid #bfcabc;
